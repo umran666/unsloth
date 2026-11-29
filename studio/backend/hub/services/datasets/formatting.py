@@ -521,7 +521,11 @@ def check_format_response(
                         raise
                     preview_slice, total_rows = cached_preview
 
-        result = check_dataset_format(preview_slice, is_vlm = request.is_vlm)
+        result = check_dataset_format(
+            preview_slice,
+            is_vlm = request.is_vlm,
+            training_type = request.training_type,
+        )
 
         logger.info(
             f"Format check result: requires_mapping={result['requires_manual_mapping']}, format={result['detected_format']}, is_image={result.get('is_image', False)}"

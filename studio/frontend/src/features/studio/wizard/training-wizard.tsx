@@ -218,7 +218,9 @@ function TrainingMethodSelect() {
                     {t(meta.labelKey)}
                     {unsupportedOnMlx && (
                       <span className="text-ui-10 text-muted-foreground">
-                        · {t("studio.params.notSupportedAppleSilicon")}
+                        · {method === "dpo"
+                          ? t("studio.training.validation.dpoRequiresCudaRocm")
+                          : t("studio.params.notSupportedAppleSilicon")}
                       </span>
                     )}
                   </span>
@@ -230,7 +232,9 @@ function TrainingMethodSelect() {
                 className="max-w-[220px] text-ui-11p5 leading-snug"
               >
                 {unsupportedOnMlx
-                  ? t("studio.params.notSupportedAppleSilicon")
+                  ? method === "dpo"
+                    ? t("studio.training.validation.dpoRequiresCudaRocm")
+                    : t("studio.params.notSupportedAppleSilicon")
                   : t(meta.hintKey)}
               </TooltipContent>
             </Tooltip>

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import { DEFAULT_HYPERPARAMS } from "@/config/training";
+import { isAdapterMethod } from "@/types/training";
 import {
   isRawTextDatasetFormat,
   toBackendTrainingType,
@@ -39,15 +41,45 @@ function buildS3PayloadConfig(config: TrainingConfigState) {
  * routed to the latest-transformers sidecar, and a preview reading "QLoRA · 4-bit" for a
  * 16-bit run understates its VRAM by a wide margin. */
 export function trainingLoadsIn4Bit(
-  config: Pick<TrainingConfigState, "trainingMethod" | "selectedModel">,
+  config: Pick<
+    TrainingConfigState,
+    "trainingMethod" | "selectedModel"
+  > &
+    Partial<Pick<TrainingConfigState, "dpoLoadIn4Bit">>,
 ): boolean {
   const isCpt = config.trainingMethod === "cpt";
-  const adapterMethod = config.trainingMethod !== "full";
+  const isDpo = config.trainingMethod === "dpo";
+  const adapterMethod = isAdapterMethod(config.trainingMethod);
   const isQloraMethod = config.trainingMethod === "qlora";
   const isFourBitModel = (config.selectedModel ?? "")
     .toLowerCase()
     .includes("4bit");
-  return (adapterMethod && isQloraMethod) || (isCpt && isFourBitModel);
+  return (
+    (isDpo && config.dpoLoadIn4Bit === true) ||
+    (adapterMethod && isQloraMethod) ||
+    (isCpt && isFourBitModel)
+  );
+}
+
+export function normalizeTrainingStartRequest(
+  payload: TrainingStartRequest,
+): TrainingStartRequest {
+  if (payload.training_type !== "DPO") return payload;
+  return {
+    ...payload,
+    dpo_beta:
+      typeof payload.dpo_beta === "number" &&
+      Number.isFinite(payload.dpo_beta) &&
+      payload.dpo_beta > 0 &&
+      payload.dpo_beta <= 1
+        ? payload.dpo_beta
+        : DEFAULT_HYPERPARAMS.dpoBeta,
+    format_type: "preference",
+    packing: false,
+    train_on_completions: false,
+    use_lora: true,
+    load_in_4bit: payload.load_in_4bit ?? DEFAULT_HYPERPARAMS.dpoLoadIn4Bit,
+  };
 }
 
 export function buildTrainingStartPayload(
@@ -55,7 +87,8 @@ export function buildTrainingStartPayload(
   hfToken: string | null,
 ): TrainingStartRequest {
   const isCpt = config.trainingMethod === "cpt";
-  const adapterMethod = config.trainingMethod !== "full";
+  const isDpo = config.trainingMethod === "dpo";
+  const adapterMethod = isAdapterMethod(config.trainingMethod);
   const _selectedModelLower = (config.selectedModel ?? "").toLowerCase();
   // DeepSeek OCR ignores user-selected image size; do not send it.
   const isDeepseekOcr =
@@ -80,7 +113,7 @@ export function buildTrainingStartPayload(
   const hasAdvisorMeta =
     config.datasetSystemPrompt ||
     Object.keys(config.datasetLabelMapping).length > 0;
-  if (customFormatMapping && hasAdvisorMeta) {
+  if (customFormatMapping && hasAdvisorMeta && !isDpo) {
     if (config.datasetSystemPrompt) {
       customFormatMapping.__system_prompt = config.datasetSystemPrompt;
     }
@@ -89,7 +122,7 @@ export function buildTrainingStartPayload(
     }
   }
 
-  return {
+  return normalizeTrainingStartRequest({
     model_name: config.selectedModel ?? "",
     project_name: (config.projectName || "").trim() || null,
     training_type: toBackendTrainingType(config.trainingMethod),
@@ -123,8 +156,9 @@ export function buildTrainingStartPayload(
         ? [config.uploadedEvalFile]
         : [],
     s3_config: s3Config,
-    format_type: config.datasetFormat,
+    format_type: isDpo ? "preference" : config.datasetFormat,
     custom_format_mapping: customFormatMapping,
+    ...(isDpo ? { dpo_beta: config.dpoBeta } : {}),
     num_epochs: config.epochs,
     learning_rate: String(config.learningRate),
     embedding_learning_rate:
@@ -144,7 +178,7 @@ export function buildTrainingStartPayload(
     // that. Guarded by tests/training-start-payload-grad-norm.test.ts.
     max_grad_value: null,
     random_seed: config.randomSeed,
-    packing: isEmbedding ? false : config.packing,
+    packing: isEmbedding || isDpo ? false : config.packing,
     optim: config.optimizerType,
     lr_scheduler_type: config.lrSchedulerType,
     use_lora: adapterMethod,
@@ -158,7 +192,9 @@ export function buildTrainingStartPayload(
     use_dora: adapterMethod && config.loraVariant === "dora",
     // CPT always trains on full sequences (no chat format masking)
     train_on_completions:
-      isEmbedding || isCpt || isRawText ? false : config.trainOnCompletions,
+      isEmbedding || isCpt || isDpo || isRawText
+        ? false
+        : config.trainOnCompletions,
     finetune_vision_layers: config.finetuneVisionLayers,
     finetune_language_layers: config.finetuneLanguageLayers,
     finetune_attention_modules: config.finetuneAttentionModules,
@@ -175,5 +211,5 @@ export function buildTrainingStartPayload(
     tensorboard_dir: config.enableTensorboard
       ? config.tensorboardDir.trim() || null
       : null,
-  };
+  });
 }

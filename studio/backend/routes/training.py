@@ -1140,6 +1140,11 @@ def _validate_training_platform(request: TrainingStartRequest) -> None:
             status_code = 400,
             detail = "Continued Pretraining is not supported for MLX training yet.",
         )
+    if request.training_type == "DPO":
+        raise HTTPException(
+            status_code = 400,
+            detail = "DPO is not supported for MLX training yet.",
+        )
     if request.is_embedding:
         raise HTTPException(
             status_code = 400,
@@ -1200,6 +1205,7 @@ _RESUME_CHECKPOINT_STRUCTURE_FIELDS = (
     "optim",
     "lr_scheduler_type",
     "embedding_learning_rate",
+    "dpo_beta",
 )
 
 
@@ -1759,6 +1765,7 @@ async def start_training(
             "max_steps": request.max_steps,
             "save_steps": request.save_steps,
             "weight_decay": request.weight_decay,
+            "dpo_beta": request.dpo_beta,
             "max_grad_norm": request.max_grad_norm,
             "max_grad_value": request.max_grad_value,
             "max_grad_leaf_norm": request.max_grad_leaf_norm,
@@ -2283,6 +2290,16 @@ def _build_training_status(
             "grad_norm_steps": list(getattr(backend, "grad_norm_step_history", [])),
             "eval_loss": list(backend.eval_loss_history),
             "eval_steps": list(backend.eval_step_history),
+            **{
+                key: list(values)
+                for key, values in getattr(backend, "dpo_metric_history", {}).items()
+            },
+            **{
+                f"{key}_steps": list(
+                    getattr(backend, "dpo_metric_step_history", {}).get(key, [])
+                )
+                for key in getattr(backend, "dpo_metric_history", {})
+            },
         }
 
     return TrainingStatus(
@@ -2377,6 +2394,14 @@ async def get_training_metrics(
             step_history = step_history,
             grad_norm_history = grad_norm_history,
             grad_norm_step_history = grad_norm_step_history,
+            dpo_metric_history = {
+                key: list(values)
+                for key, values in getattr(backend, "dpo_metric_history", {}).items()
+            },
+            dpo_metric_step_history = {
+                key: list(values)
+                for key, values in getattr(backend, "dpo_metric_step_history", {}).items()
+            },
             current_loss = current_loss,
             current_lr = current_lr,
             current_step = current_step,
@@ -2478,6 +2503,7 @@ async def stream_training_progress(
                 grad_norm = grad_norm,
                 num_tokens = num_tokens,
                 eval_loss = eval_loss,
+                dpo_metrics = dict(getattr(progress, "dpo_metrics", {}) or {}),
             )
 
         def format_sse(

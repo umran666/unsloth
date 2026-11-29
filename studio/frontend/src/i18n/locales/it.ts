@@ -2226,6 +2226,11 @@ export const it = {
         hint: "Preaddestramento continuato per nuovi domini o nuove lingue.",
         note: "continuato",
       },
+      dpo: {
+        label: "DPO",
+        hint: "Addestra su coppie di risposte preferite e rifiutate.",
+        note: "preferenza",
+      },
     },
     subtitles: {
       configure: "Configura e avvia l'addestramento",
@@ -2291,6 +2296,7 @@ export const it = {
         instructionAndOutput: "istruzione e output",
         humanAndGpt: "umano e GPT",
         userAndAssistant: "utente e assistente",
+        promptChosenRejected: "prompt, risposta preferita e risposta rifiutata",
       },
       mappingStatus: {
         heuristicTitle: "Mappatura rilevata con metodi euristici",
@@ -2322,6 +2328,20 @@ export const it = {
       targetFormatTooltip:
         "Formato dei tuoi dati di addestramento. Il rilevamento automatico funziona con la maggior parte dei dataset.",
       auto: "Auto",
+      preference: {
+        label: "Coppie di preferenza (DPO)",
+        mapColumns: "Mappa le colonne di preferenza",
+        selectColumn: "Seleziona una colonna",
+        previewPlaceholder:
+          "Mappa le colonne del prompt, della risposta preferita e della risposta rifiutata per visualizzare l'anteprima delle coppie di preferenza.",
+        mappingTip:
+          "Ogni ruolo deve usare una colonna diversa. Sono supportati il testo non formattato e i messaggi di chat contenenti solo testo.",
+        roles: {
+          prompt: "Prompt",
+          chosen: "Risposta preferita",
+          rejected: "Risposta rifiutata",
+        },
+      },
       rawText: "Testo grezzo",
       trainSplitStart: "Inizio dello split di addestramento",
       trainSplitStartTooltip:
@@ -2365,6 +2385,7 @@ export const it = {
             "Questo dataset sembra contenere immagini, che non possono essere trasmesse in streaming.",
           audioDataset:
             "Questo dataset sembra contenere audio, che non può essere trasmesso in streaming.",
+          dpo: "DPO richiede l'intero dataset e non supporta lo streaming.",
           appleSilicon:
             "Lo streaming non è ancora supportato su Apple Silicon (MLX).",
         },
@@ -2416,6 +2437,12 @@ export const it = {
       projectNameDescription:
         "Usato nei nomi delle cartelle di output, nei valori predefiniti di esportazione e nella cronologia.",
       loraSettings: "Impostazioni LoRA",
+      precision: "Precisione",
+      precisionTooltip:
+        "QLoRA addestra adattatori a 4 bit per ridurre la memoria; LoRA mantiene il modello base non quantizzato.",
+      dpoBeta: "Beta DPO",
+      dpoBetaTooltip:
+        "La forza di regolarizzazione DPO deve essere maggiore di 0 e non superare 1. Valori più alti mantengono il modello più vicino al modello di riferimento; predefinito: 0.1.",
       trainingHyperparameters: "Iperparametri di addestramento",
       maxSteps: "Step massimi",
       epochs: "Epoche",
@@ -2526,6 +2553,15 @@ export const it = {
           "Seleziona o inserisci prima uno split di addestramento.",
         localDatasetRequired: "Seleziona prima un dataset locale.",
         unsupportedDatasetSource: "Origine del dataset non supportata.",
+        dpoRequiresCudaRocm:
+          "DPO richiede al momento CUDA o ROCm e non è supportato su Apple Silicon.",
+        dpoTextOnly:
+          "DPO supporta al momento solo modelli e dataset di testo, senza contenuti di immagini o audio.",
+        dpoBetaRange: "Inserisci un valore beta DPO maggiore di 0 e non superiore a 1.",
+        dpoStreamingUnsupported:
+          "DPO richiede l'intero dataset; disattiva lo streaming del dataset.",
+        preferenceMappingRequired:
+          "Seleziona il formato dataset «Coppie di preferenza (DPO)».",
       },
       startFailed: "Avvio dell'addestramento non riuscito",
       startUnconfirmed:
@@ -2678,6 +2714,11 @@ export const it = {
       lr: "LR",
       gradNorm: "Norma grad.",
       gradientNorm: "Norma del gradiente",
+      dpoRewards: "Ricompense DPO",
+      dpoChosenRewards: "Ricompensa della risposta preferita",
+      dpoRejectedRewards: "Ricompensa della risposta rifiutata",
+      dpoRewardMargins: "Margine di ricompensa",
+      dpoRewardAccuracies: "Accuratezza della ricompensa",
       step: "Step {step}",
       averageValue: "media {value}",
       waitingForFirstEvaluationStep:

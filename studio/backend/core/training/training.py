@@ -244,6 +244,7 @@ def _build_training_worker_config(values: dict[str, Any]) -> dict[str, Any]:
         "max_steps": values.get("max_steps", 0),
         "save_steps": values.get("save_steps", 0),
         "weight_decay": values.get("weight_decay", 0.001),
+        "dpo_beta": values.get("dpo_beta", 0.1),
         "max_grad_norm": _coerce_optional_nonneg_float(
             "max_grad_norm", values.get("max_grad_norm")
         ),
@@ -661,6 +662,7 @@ class TrainingProgress:
     # The end-of-run record has no step loss, so the progress filter would drop it, and with it the only
     # elapsed time that includes the final evaluation, checkpoint save and best-model reload.
     is_run_summary: bool = False
+    dpo_metrics: dict[str, float] = field(default_factory = dict)
 
 
 # Marks an omitted mode, which keeps the loaded one; a literal default would overwrite it.
@@ -1173,6 +1175,8 @@ class TrainingBackend:
         self.grad_norm_step_history: list = []
         self.eval_loss_history: list = []
         self.eval_step_history: list = []
+        self.dpo_metric_history: dict[str, list] = {}
+        self.dpo_metric_step_history: dict[str, list] = {}
         self.eval_enabled: bool = False
         self.current_theme: str = "light"
 
@@ -1215,6 +1219,8 @@ class TrainingBackend:
             "eval_step_history",
         ):
             getattr(self, name).clear()
+        self.dpo_metric_history.clear()
+        self.dpo_metric_step_history.clear()
         self.current_job_id = self.current_start_request_id = None
         self._status_start_request_id = self._output_dir = None
         self.eval_enabled = False
@@ -1909,6 +1915,8 @@ class TrainingBackend:
             self.grad_norm_step_history.clear()
             self.eval_loss_history.clear()
             self.eval_step_history.clear()
+            self.dpo_metric_history.clear()
+            self.dpo_metric_step_history.clear()
             self.eval_enabled = False
             self._output_dir = config.get("output_dir") if resume_source_run_id else None
             self._progress.output_dir = self._output_dir
@@ -2097,6 +2105,8 @@ class TrainingBackend:
                 self.step_history.clear()
                 self.grad_norm_history.clear()
                 self.grad_norm_step_history.clear()
+                self.dpo_metric_history.clear()
+                self.dpo_metric_step_history.clear()
                 self._needs_xet_respawn = False
                 self._status_start_request_id = None
             return "reset"
@@ -3081,6 +3091,29 @@ class TrainingBackend:
                 step = event.get("step", 0)
                 loss = _safe_loss
                 lr = _safe_lr
+                safe_dpo_metrics = {}
+                raw_dpo_metrics = event.get("dpo_metrics")
+                if isinstance(raw_dpo_metrics, dict):
+                    for key, value in raw_dpo_metrics.items():
+                        if not isinstance(key, str) or not key.startswith("dpo_"):
+                            continue
+                        try:
+                            value = float(value)
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(value):
+                            safe_dpo_metrics[key] = value
+                if safe_dpo_metrics:
+                    self._progress.dpo_metrics = safe_dpo_metrics
+                    if step > 0:
+                        for key, value in safe_dpo_metrics.items():
+                            values = self.dpo_metric_history.setdefault(key, [])
+                            steps = self.dpo_metric_step_history.setdefault(key, [])
+                            if not steps or step > steps[-1]:
+                                values.append(value)
+                                steps.append(step)
+                            elif step == steps[-1]:
+                                values[-1] = value
                 # Only ever move forward: HF can log more than one record at the same global_step around the end of
                 # a run, so a 30-step run charted 33 points.
                 _last_step = self.step_history[-1] if self.step_history else None
@@ -3126,6 +3159,7 @@ class TrainingBackend:
                         "epoch": event.get("epoch"),
                         "num_tokens": event.get("num_tokens"),
                         "elapsed_seconds": event.get("elapsed_seconds"),
+                        "extra_metrics": safe_dpo_metrics,
                     }
                 )
 

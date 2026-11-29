@@ -115,9 +115,14 @@ class TrainingStartRequest(BaseModel):
         pattern = TRAINING_REQUEST_ID_PATTERN,
         description = "Opaque client-generated identifier used to reconcile an ambiguous start response",
     )
-    training_type: Literal["LoRA/QLoRA", "Full Finetuning", "Continued Pretraining"] = Field(
+    training_type: Literal[
+        "LoRA/QLoRA", "Full Finetuning", "Continued Pretraining", "DPO"
+    ] = Field(
         ...,
-        description = "Training type: 'LoRA/QLoRA', 'Full Finetuning', or 'Continued Pretraining'",
+        description = (
+            "Training type: 'LoRA/QLoRA', 'Full Finetuning', "
+            "'Continued Pretraining', or 'DPO'"
+        ),
     )
     hf_token: Optional[str] = Field(None, description = "HuggingFace token")
     load_in_4bit: bool = Field(True, description = "Load model in 4-bit quantization")
@@ -225,6 +230,13 @@ class TrainingStartRequest(BaseModel):
 
     # pydantic runs all mode="after" validators in definition order and _check_steps_or_epochs is lower
     # in this class, so keep these checks order-independent.
+    @model_validator(mode = "before")
+    @classmethod
+    def _set_dpo_defaults(cls, values: Any) -> Any:
+        if isinstance(values, dict) and values.get("training_type") == "DPO":
+            values.setdefault("learning_rate", "5e-6")
+        return values
+
     @model_validator(mode = "after")
     def _validate_dataset_slice(self) -> "TrainingStartRequest":
         # start == end is intentionally allowed (a deliberate single-row slice); the trainer warns.
@@ -483,6 +495,13 @@ class TrainingStartRequest(BaseModel):
     max_steps: Optional[int] = Field(None, description = "Maximum training steps")
     save_steps: int = Field(100, description = "Steps between checkpoints")
     weight_decay: float = Field(0.001, description = "Weight decay")
+    dpo_beta: float = Field(
+        0.1,
+        gt = 0.0,
+        le = 1.0,
+        allow_inf_nan = False,
+        description = "DPO regularization strength (>0 to 1) controlling deviation from the reference model",
+    )
     # Finite as well as non-negative: JSON 1e309 floats to inf, which clears ge=0 but never binds, so
     # the run would train unclipped while reporting a threshold.
     max_grad_norm: Optional[float] = Field(
@@ -594,6 +613,31 @@ class TrainingStartRequest(BaseModel):
     def _normalize_target_modules(cls, value: Any) -> Any:
         # Sanitized non-LoRA history stores the unused value as null; treat it as an omitted list.
         return [] if value is None else value
+
+    @model_validator(mode = "after")
+    def _validate_dpo_options(self) -> "TrainingStartRequest":
+        if getattr(self, "training_type", None) != "DPO":
+            return self
+        if not getattr(self, "use_lora", True):
+            raise ValueError("DPO requires an adapter method (use_lora=True).")
+        if getattr(self, "dataset_streaming", False):
+            raise ValueError("DPO does not support streaming datasets yet.")
+        if (
+            getattr(self, "is_dataset_image", False)
+            or getattr(self, "is_dataset_audio", False)
+            or getattr(self, "is_embedding", False)
+        ):
+            raise ValueError("DPO currently supports text-only preference datasets.")
+        if str(getattr(self, "format_type", "")).lower() not in ("preference", "auto"):
+            raise ValueError("DPO requires format_type='preference' or 'auto'.")
+        if getattr(self, "packing", False) or getattr(self, "train_on_completions", False):
+            raise ValueError("Packing and train_on_completions are not supported for DPO.")
+        gpu_ids = getattr(self, "gpu_ids", None)
+        if gpu_ids and len(gpu_ids) > 1:
+            raise ValueError("DPO currently supports only one GPU.")
+        if getattr(self, "vision_image_size", None) is not None:
+            raise ValueError("vision_image_size is not supported for DPO.")
+        return self
 
     @model_validator(mode = "after")
     def _validate_streaming_splits(self) -> "TrainingStartRequest":
@@ -728,6 +772,10 @@ class TrainingProgress(BaseModel):
     eval_loss: Optional[float] = Field(
         None, description = "Eval loss from the most recent evaluation step"
     )
+    dpo_metrics: Dict[str, float] = Field(
+        default_factory = dict,
+        description = "Latest DPO reward, margin, and accuracy measurements",
+    )
 
 
 class TrainingRunSummary(BaseModel):
@@ -786,6 +834,8 @@ class TrainingRunMetrics(BaseModel):
     grad_norm_step_history: List[int] = Field(default_factory = list)
     eval_loss_history: List[float] = Field(default_factory = list)
     eval_step_history: List[int] = Field(default_factory = list)
+    dpo_metric_history: Dict[str, List[float]] = Field(default_factory = dict)
+    dpo_metric_step_history: Dict[str, List[int]] = Field(default_factory = dict)
     final_epoch: Optional[float] = None
     final_num_tokens: Optional[int] = None
 

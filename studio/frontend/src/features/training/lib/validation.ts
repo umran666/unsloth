@@ -191,10 +191,58 @@ export function validateTrainingConfig(
     };
   }
 
+  const isDpo = config.trainingMethod === "dpo";
+  if (
+    isDpo &&
+    !isTrainingMethodSupportedOnDevice(config.trainingMethod, deviceType)
+  ) {
+    return {
+      ok: false,
+      errorKey: "studio.training.validation.dpoRequiresCudaRocm",
+    };
+  }
   if (!isTrainingConfigSupportedOnDevice(config, deviceType)) {
     return {
       ok: false,
       errorKey: "studio.params.notSupportedAppleSilicon",
+    };
+  }
+
+  if (
+    isDpo &&
+    (config.modelType === "vision" ||
+      config.modelType === "audio" ||
+      config.modelType === "embeddings" ||
+      config.isVisionModel ||
+      config.isAudioModel ||
+      config.isEmbeddingModel ||
+      config.isDatasetImage === true ||
+      config.isDatasetAudio)
+  ) {
+    return {
+      ok: false,
+      errorKey: "studio.training.validation.dpoTextOnly",
+    };
+  }
+  if (
+    isDpo &&
+    (!Number.isFinite(config.dpoBeta) || config.dpoBeta <= 0 || config.dpoBeta > 1)
+  ) {
+    return {
+      ok: false,
+      errorKey: "studio.training.validation.dpoBetaRange",
+    };
+  }
+  if (
+    isDpo &&
+    (config.datasetStreaming || config.datasetFormat !== "preference")
+  ) {
+    return {
+      ok: false,
+      errorKey:
+        config.datasetStreaming
+          ? "studio.training.validation.dpoStreamingUnsupported"
+          : "studio.training.validation.preferenceMappingRequired",
     };
   }
 

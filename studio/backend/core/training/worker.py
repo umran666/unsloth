@@ -2482,6 +2482,10 @@ def _run_mlx_training(event_queue, stop_queue, config):
         message = "Continued Pretraining is not supported for MLX training yet."
         _send("error", error = message)
         raise NotImplementedError(message)
+    if config.get("training_type") == "DPO":
+        message = "DPO is not supported for MLX training yet."
+        _send("error", error = message)
+        raise NotImplementedError(message)
     # Decided before the model loads, so version skew does not cost a download.
     try:
         mlx_dora_kwargs = _mlx_dora_peft_kwargs(config, FastMLXModel.get_peft_model)
@@ -4021,6 +4025,7 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
         hf_dataset = config.get("hf_dataset", "")
         training_type = config.get("training_type", "LoRA/QLoRA")
         is_cpt_for_dataset = training_type == "Continued Pretraining"
+        is_dpo = training_type == "DPO"
 
         # Filled in below, after the model probe; the closure runs after both.
         max_train_rows = None
@@ -4041,6 +4046,7 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
                 dataset_slice_start = config.get("dataset_slice_start"),
                 dataset_slice_end = config.get("dataset_slice_end"),
                 is_cpt = is_cpt_for_dataset,
+                is_dpo = is_dpo,
                 s3_config = config.get("s3_config"),
                 dataset_local_files_only = dataset_local_only,
                 dataset_local_path = config.get("dataset_snapshot_path"),
@@ -4105,6 +4111,13 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
                 model_local_only,
                 model_revision,
             )
+        if is_dpo and (
+            getattr(trainer, "is_audio", False)
+            or getattr(trainer, "is_audio_vlm", False)
+            or getattr(trainer, "_is_vision_model", False)
+        ):
+            raise ValueError("DPO currently supports text-only language models.")
+
         if trainer.should_stop:
             event_queue.put({"type": "complete", "output_dir": None, "ts": time.time()})
             return
@@ -4115,7 +4128,7 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
         # hold either way; the vision and audio-VLM branches are gated on `not raw_text_mode`, so a raw or CPT run
         # takes the text path, which honours packing.
         raw_text_mode = is_cpt_for_dataset or config.get("format_type") == "raw"
-        branch_never_packs = bool(getattr(trainer, "_audio_type", None)) or (
+        branch_never_packs = bool(getattr(trainer, "_audio_type", None)) or is_dpo or (
             bool(getattr(trainer, "is_vlm", False) or getattr(trainer, "is_audio_vlm", False))
             and not raw_text_mode
         )
@@ -4190,7 +4203,8 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
 
         training_type = config.get("training_type", "LoRA/QLoRA")
         is_cpt = training_type == "Continued Pretraining"
-        use_lora = training_type in ("LoRA/QLoRA", "Continued Pretraining")
+        is_dpo = training_type == "DPO"
+        use_lora = training_type in ("LoRA/QLoRA", "Continued Pretraining", "DPO")
         cpt_trains_embeddings = False
 
         # Loading the training model uses VRAM, and the dataset is already formatted. The watchdog lets the parent
@@ -4408,7 +4422,7 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
                 )
             return
 
-        lr_default = "5e-5" if is_cpt else "2e-4"
+        lr_default = "5e-6" if is_dpo else ("5e-5" if is_cpt else "2e-4")
         try:
             lr_value = float(config.get("learning_rate", lr_default))
         except ValueError:
@@ -4490,9 +4504,12 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
             max_steps = max_steps if max_steps and max_steps > 0 else 0,
             save_steps = save_steps if save_steps and save_steps > 0 else 0,
             weight_decay = config.get("weight_decay", 0.001),
+            dpo_beta = config.get("dpo_beta", 0.1),
             random_seed = config.get("random_seed", 3407),
-            packing = config.get("packing", False),
-            train_on_completions = False if is_cpt else config.get("train_on_completions", False),
+            packing = False if is_dpo else config.get("packing", False),
+            train_on_completions = False
+            if (is_cpt or is_dpo)
+            else config.get("train_on_completions", False),
             enable_wandb = config.get("enable_wandb", False),
             wandb_project = config.get("wandb_project", "unsloth-training"),
             wandb_token = config.get("wandb_token"),
@@ -4505,6 +4522,7 @@ def run_training_process(*, event_queue: Any, stop_queue: Any, config: dict) -> 
             optim = config.get("optim", "adamw_8bit"),
             lr_scheduler_type = config.get("lr_scheduler_type", "linear"),
             is_cpt = is_cpt,
+            is_dpo = is_dpo,
             resume_from_checkpoint = resume_from_checkpoint,
         )
 
@@ -4696,6 +4714,7 @@ def _create_trainer_progress_callback(event_queue: Any) -> Callable[[TrainingPro
             progress.num_tokens,
             progress.epoch,
             progress.eval_loss,
+            tuple(sorted(progress.dpo_metrics.items())),
         )
         is_repeat = metrics == last_metrics[0]
         if (
@@ -4718,6 +4737,7 @@ def _create_trainer_progress_callback(event_queue: Any) -> Callable[[TrainingPro
                     "grad_norm": progress.grad_norm,
                     "num_tokens": progress.num_tokens,
                     "eval_loss": progress.eval_loss,
+                    "dpo_metrics": dict(progress.dpo_metrics),
                     "status_message": progress.status_message,
                     "ts": time.time(),
                 }

@@ -68,7 +68,7 @@ test("migration preserves tuned values while protecting them from model defaults
     16,
   );
 
-  assert.equal(TRAINING_CONFIG_PERSISTENCE_VERSION, 22);
+  assert.equal(TRAINING_CONFIG_PERSISTENCE_VERSION, 24);
   assert.equal(migrated.learningRate, 0.000031);
   assert.equal(migrated.loraRank, 48);
   assert.equal(migrated.modelDefaultsAppliedFor, "org/model");
@@ -81,6 +81,10 @@ test("migration preserves tuned values while protecting them from model defaults
     loraRankBeforeCpt: null,
     loraAlphaBeforeCpt: null,
     loraVariantBeforeCpt: null,
+    datasetFormatBeforeDpo: null,
+    datasetManualMappingBeforeDpo: null,
+    packingBeforeDpo: null,
+    trainOnCompletionsBeforeDpo: null,
   });
   assert.equal("wandbToken" in migrated, false);
 });

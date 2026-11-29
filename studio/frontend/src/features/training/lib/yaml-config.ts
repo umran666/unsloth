@@ -91,12 +91,18 @@ export function serializeConfigToYaml(
     eval_steps: state.evalSteps,
     weight_decay: state.weightDecay,
     random_seed: state.randomSeed,
-    packing: state.packing,
-    train_on_completions: state.trainOnCompletions,
+    packing: state.trainingMethod === "dpo" ? false : state.packing,
+    train_on_completions:
+      state.trainingMethod === "dpo" ? false : state.trainOnCompletions,
     gradient_checkpointing: state.gradientCheckpointing,
     optim: state.optimizerType,
     lr_scheduler_type: state.lrSchedulerType,
   };
+
+  if (state.trainingMethod === "dpo") {
+    training.dpo_beta = state.dpoBeta;
+    training.load_in_4bit = state.dpoLoadIn4Bit;
+  }
 
   if (includeVisionImageSize) {
     training.vision_image_size = state.visionImageSize;

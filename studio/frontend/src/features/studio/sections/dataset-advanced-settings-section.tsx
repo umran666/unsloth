@@ -33,6 +33,7 @@ export function DatasetAdvancedSettingsSection() {
     setDatasetSliceStart,
     setDatasetStreaming,
     trainOnCompletions,
+    trainingMethod,
   } = useTrainingConfigStore(
     useShallow((state) => ({
       datasetEvalSplit: state.datasetEvalSplit,
@@ -54,6 +55,7 @@ export function DatasetAdvancedSettingsSection() {
       setDatasetSliceStart: state.setDatasetSliceStart,
       setDatasetStreaming: state.setDatasetStreaming,
       trainOnCompletions: state.trainOnCompletions,
+      trainingMethod: state.trainingMethod,
     })),
   );
   const streamingBlockers = getDatasetStreamingBlockers({
@@ -69,6 +71,7 @@ export function DatasetAdvancedSettingsSection() {
     isVisionModel,
     maxSteps,
     trainOnCompletions,
+    trainingMethod,
   });
   const isStreamingSupported = streamingBlockers.length === 0;
 
@@ -97,6 +100,7 @@ export function DatasetAdvancedSettingsSection() {
       datasetSliceEnd={datasetSliceEnd}
       datasetSliceStart={datasetSliceStart}
       datasetStreaming={datasetStreaming}
+      trainingMethod={trainingMethod}
       isStreamingSupported={isStreamingSupported}
       setDatasetFormat={setDatasetFormat}
       setDatasetSliceEnd={setDatasetSliceEnd}

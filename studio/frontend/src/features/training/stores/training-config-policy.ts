@@ -52,6 +52,27 @@ export function createUploadBrowseDatasetSelection(
   };
 }
 
+export function dpoTrainingInvariantPatch(
+  state: Pick<
+    TrainingConfigState,
+    "trainingMethod" | "datasetFormat" | "datasetStreaming" | "packing" | "trainOnCompletions"
+  >,
+): Partial<
+  Pick<
+    TrainingConfigState,
+    "datasetFormat" | "datasetStreaming" | "packing" | "trainOnCompletions"
+  >
+> {
+  return state.trainingMethod === "dpo"
+    ? {
+        datasetFormat: "preference",
+        datasetStreaming: false,
+        packing: false,
+        trainOnCompletions: false,
+      }
+    : {};
+}
+
 export const initialTrainingConfigState: TrainingConfigState = {
   userEditRevision: 0,
   modelType: null,
@@ -69,6 +90,10 @@ export const initialTrainingConfigState: TrainingConfigState = {
     loraRankBeforeCpt: null,
     loraAlphaBeforeCpt: null,
     loraVariantBeforeCpt: null,
+    datasetFormatBeforeDpo: null,
+    datasetManualMappingBeforeDpo: null,
+    packingBeforeDpo: null,
+    trainOnCompletionsBeforeDpo: null,
   },
   datasetSource: "huggingface",
   browseDatasetSelection: createHfBrowseDatasetSelection(null),
@@ -124,6 +149,9 @@ export function streamingCompatiblePatch(
 ): Partial<TrainingConfigState> {
   const patch: Partial<TrainingConfigState> = {};
 
+  if (state.trainingMethod === "dpo") {
+    patch.datasetStreaming = false;
+  }
   if (state.datasetStreaming && state.maxSteps <= 0) {
     patch.datasetStreaming = false;
   }
@@ -162,6 +190,7 @@ export function resolveDeferredTrainOnCompletionsDefault({
   if (
     datasetStreaming ||
     trainingMethod === "cpt" ||
+    trainingMethod === "dpo" ||
     isRawTextDatasetFormat(datasetFormat) ||
     isEmbeddingModel
   ) {

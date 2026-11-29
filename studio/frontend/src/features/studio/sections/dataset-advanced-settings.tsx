@@ -24,7 +24,7 @@ import {
 import { type TranslationKey, useT } from "@/i18n";
 import { ChevronDownStandardIcon } from "@/lib/chevron-icons";
 import { cn } from "@/lib/utils";
-import type { DatasetFormat } from "@/types/training";
+import type { DatasetFormat, TrainingMethod } from "@/types/training";
 import { InformationCircleIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useState } from "react";
@@ -46,6 +46,7 @@ const DATASET_STREAMING_BLOCKER_KEYS: Record<
   embeddingModel: "studio.dataset.streaming.blockers.embeddingModel",
   imageDataset: "studio.dataset.streaming.blockers.imageDataset",
   audioDataset: "studio.dataset.streaming.blockers.audioDataset",
+  dpo: "studio.dataset.streaming.blockers.dpo",
   appleSilicon: "studio.dataset.streaming.blockers.appleSilicon",
 };
 
@@ -54,6 +55,7 @@ export function DatasetAdvancedSettings({
   datasetSliceEnd,
   datasetSliceStart,
   datasetStreaming,
+  trainingMethod,
   isStreamingSupported,
   setDatasetFormat,
   setDatasetSliceEnd,
@@ -65,6 +67,7 @@ export function DatasetAdvancedSettings({
   datasetSliceEnd: string | null;
   datasetSliceStart: string | null;
   datasetStreaming: boolean;
+  trainingMethod: TrainingMethod;
   isStreamingSupported: boolean;
   setDatasetFormat: (format: DatasetFormat) => void;
   setDatasetSliceEnd: (value: string | null) => void;
@@ -126,6 +129,7 @@ export function DatasetAdvancedSettings({
               </span>
               <Select
                 value={datasetFormat}
+                disabled={trainingMethod === "dpo"}
                 onValueChange={(value) =>
                   setDatasetFormat(value as DatasetFormat)
                 }
@@ -134,6 +138,12 @@ export function DatasetAdvancedSettings({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  {trainingMethod === "dpo" ? (
+                    <SelectItem value="preference">
+                      {t("studio.dataset.preference.label")}
+                    </SelectItem>
+                  ) : (
+                    <>
                   <SelectItem value="auto">
                     {t("studio.dataset.auto")}
                   </SelectItem>
@@ -143,6 +153,8 @@ export function DatasetAdvancedSettings({
                   <SelectItem value="raw">
                     {t("studio.dataset.rawText")}
                   </SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
             </div>

@@ -6,6 +6,7 @@ import {
   CPT_TARGET_MODULES,
   DEFAULT_HYPERPARAMS,
   LR_DEFAULT_CPT,
+  LR_DEFAULT_DPO,
   LR_DEFAULT_FULL,
   LR_DEFAULT_LORA,
 } from "@/config/training";
@@ -23,10 +24,11 @@ import {
   createHfBrowseDatasetSelection,
   createUploadBrowseDatasetSelection,
   datasetSourceInvariantPatch,
+  dpoTrainingInvariantPatch,
 } from "./training-config-policy";
 
 export const TRAINING_CONFIG_PERSISTENCE_NAME = "unsloth_training_config_v1";
-export const TRAINING_CONFIG_PERSISTENCE_VERSION = 22;
+export const TRAINING_CONFIG_PERSISTENCE_VERSION = 24;
 
 const NON_PERSISTED_STATE_KEYS: ReadonlySet<keyof TrainingConfigState> =
   new Set([
@@ -68,6 +70,7 @@ export function partializeTrainingConfig(
   return {
     ...partial,
     ...datasetSourceInvariantPatch(state),
+    ...dpoTrainingInvariantPatch(state),
   };
 }
 
@@ -202,6 +205,9 @@ function defaultLearningRateForMethod(method: unknown): number {
   if (method === "cpt") {
     return LR_DEFAULT_CPT;
   }
+  if (method === "dpo") {
+    return LR_DEFAULT_DPO;
+  }
   return LR_DEFAULT_LORA;
 }
 
@@ -228,6 +234,10 @@ function migrateThroughVersion19(
       loraRankBeforeCpt: null,
       loraAlphaBeforeCpt: null,
       loraVariantBeforeCpt: null,
+      datasetFormatBeforeDpo: null,
+      datasetManualMappingBeforeDpo: null,
+      packingBeforeDpo: null,
+      trainOnCompletionsBeforeDpo: null,
     } satisfies TrainingMethodProvenance;
   }
 }
@@ -288,12 +298,48 @@ function migrateThroughVersion22(
   }
 }
 
+function migrateThroughVersion23(
+  state: PersistedTrainingConfig,
+  version: number,
+): void {
+  if (
+    typeof state.dpoBeta !== "number" ||
+    !Number.isFinite(state.dpoBeta) ||
+    state.dpoBeta <= 0 ||
+    state.dpoBeta > 1
+  ) {
+    state.dpoBeta = DEFAULT_HYPERPARAMS.dpoBeta;
+  }
+  if (version < 23) {
+    if (
+      typeof state.trainingMethodProvenance === "object" &&
+      state.trainingMethodProvenance !== null
+    ) {
+      const provenance = state.trainingMethodProvenance as Record<string, unknown>;
+      provenance.datasetFormatBeforeDpo ??= null;
+      provenance.datasetManualMappingBeforeDpo ??= null;
+      provenance.packingBeforeDpo ??= null;
+      provenance.trainOnCompletionsBeforeDpo ??= null;
+    }
+  }
+}
+
+function migrateThroughVersion24(
+  state: PersistedTrainingConfig,
+  version: number,
+): void {
+  if (version < 24 && typeof state.dpoLoadIn4Bit !== "boolean") {
+    state.dpoLoadIn4Bit = DEFAULT_HYPERPARAMS.dpoLoadIn4Bit;
+  }
+}
+
 function isDatasetFormat(value: unknown): value is DatasetFormat {
   return (
     value === "auto" ||
     value === "alpaca" ||
     value === "chatml" ||
     value === "sharegpt" ||
+    value === "preference" ||
     value === "raw"
   );
 }
@@ -325,6 +371,7 @@ function normalizeTrainingMethodProvenance(
   const datasetFormatBeforeCpt = provenance.datasetFormatBeforeCpt;
   const targetModulesBeforeCpt = provenance.targetModulesBeforeCpt;
   const wasCpt = persistedState.trainingMethod === "cpt";
+  const wasDpo = persistedState.trainingMethod === "dpo";
   return {
     learningRateManuallySet:
       typeof provenance.learningRateManuallySet === "boolean"
@@ -358,6 +405,32 @@ function normalizeTrainingMethodProvenance(
       wasCpt && isLoraVariant(provenance.loraVariantBeforeCpt)
         ? provenance.loraVariantBeforeCpt
         : null,
+    datasetFormatBeforeDpo:
+      wasDpo &&
+      isDatasetFormat(provenance.datasetFormatBeforeDpo) &&
+      provenance.datasetFormatBeforeDpo !== "preference"
+        ? provenance.datasetFormatBeforeDpo
+        : null,
+    datasetManualMappingBeforeDpo:
+      wasDpo &&
+      typeof provenance.datasetManualMappingBeforeDpo === "object" &&
+      provenance.datasetManualMappingBeforeDpo !== null &&
+      !Array.isArray(provenance.datasetManualMappingBeforeDpo)
+        ? Object.fromEntries(
+            Object.entries(provenance.datasetManualMappingBeforeDpo).filter(
+              ([column, role]) =>
+                typeof column === "string" && typeof role === "string",
+            ),
+          )
+        : null,
+    packingBeforeDpo:
+      wasDpo && typeof provenance.packingBeforeDpo === "boolean"
+        ? provenance.packingBeforeDpo
+        : null,
+    trainOnCompletionsBeforeDpo:
+      wasDpo && typeof provenance.trainOnCompletionsBeforeDpo === "boolean"
+        ? provenance.trainOnCompletionsBeforeDpo
+        : null,
   };
 }
 
@@ -374,6 +447,8 @@ export function migrateTrainingConfig(
   migrateThroughVersion19(state, version);
   migrateThroughVersion21(state, version);
   migrateThroughVersion22(state, version);
+  migrateThroughVersion23(state, version);
+  migrateThroughVersion24(state, version);
   return state as unknown as TrainingConfigStore;
 }
 
@@ -425,9 +500,21 @@ export function mergeTrainingConfig(
     trainingMethod: isTrainingMethod(persistedState.trainingMethod)
       ? persistedState.trainingMethod
       : current.trainingMethod,
+    dpoBeta:
+      typeof persistedState.dpoBeta === "number" &&
+      Number.isFinite(persistedState.dpoBeta) &&
+      persistedState.dpoBeta > 0 &&
+      persistedState.dpoBeta <= 1
+        ? persistedState.dpoBeta
+        : current.dpoBeta,
+    dpoLoadIn4Bit:
+      typeof persistedState.dpoLoadIn4Bit === "boolean"
+        ? persistedState.dpoLoadIn4Bit
+        : current.dpoLoadIn4Bit,
   };
   return {
     ...merged,
     ...datasetSourceInvariantPatch(merged),
+    ...dpoTrainingInvariantPatch(merged),
   };
 }

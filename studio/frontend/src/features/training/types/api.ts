@@ -41,6 +41,8 @@ export interface TrainingStartRequest {
   learning_rate: string;
   /** Optional CPT embedding LR. If omitted, backend uses lr/10; typical range is 2x-10x smaller than main LR. */
   embedding_learning_rate?: number | null;
+  /** DPO preference-pair regularization strength. Backend defaults to 0.1. */
+  dpo_beta?: number | null;
   batch_size: number;
   gradient_accumulation_steps: number;
   warmup_steps: number | null;

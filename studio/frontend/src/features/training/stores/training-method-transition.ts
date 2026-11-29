@@ -5,6 +5,7 @@ import {
   CPT_LORA_HYPERPARAMS,
   DEFAULT_HYPERPARAMS,
   LR_DEFAULT_CPT,
+  LR_DEFAULT_DPO,
   LR_DEFAULT_FULL,
   LR_DEFAULT_LORA,
   TARGET_MODULES,
@@ -28,6 +29,8 @@ type TrainingMethodStatePatch = Partial<
     | "loraVariant"
     | "targetModules"
     | "datasetFormat"
+    | "datasetManualMapping"
+    | "packing"
     | "trainOnCompletions"
     | "trainingMethodProvenance"
   >
@@ -76,13 +79,20 @@ function resolveTrainingMethodLearningRate(
   }
 
   const wasCpt = prevMethod === "cpt";
+  const wasDpo = prevMethod === "dpo";
   const wasAdapter = isAdapterMethod(prevMethod);
   const nowAdapter = isAdapterMethod(nextMethod);
 
+  if (nextMethod === "dpo") {
+    return LR_DEFAULT_DPO;
+  }
   if (nextMethod === "cpt") {
     return LR_DEFAULT_CPT;
   }
   if (wasCpt && nowAdapter) {
+    return modelAdapterLearningRate ?? LR_DEFAULT_LORA;
+  }
+  if (wasDpo && nowAdapter) {
     return modelAdapterLearningRate ?? LR_DEFAULT_LORA;
   }
   if (wasAdapter && nowAdapter) {
@@ -99,6 +109,9 @@ export function buildTrainingMethodPatch(
     | "trainingMethod"
     | "trainingMethodProvenance"
     | "datasetFormat"
+    | "datasetManualMapping"
+    | "packing"
+    | "trainOnCompletions"
     | "targetModules"
     | "loraRank"
     | "loraAlpha"
@@ -110,28 +123,73 @@ export function buildTrainingMethodPatch(
   const patch: TrainingMethodStatePatch = { trainingMethod: nextMethod };
   const provenance = { ...state.trainingMethodProvenance };
 
-  if (prevMethod !== "cpt" && nextMethod === "cpt") {
-    provenance.datasetFormatBeforeCpt = isRawTextDatasetFormat(
-      state.datasetFormat,
-    )
-      ? null
-      : state.datasetFormat;
-    provenance.targetModulesBeforeCpt = [...state.targetModules];
-    provenance.loraRankBeforeCpt = state.loraRank;
-    provenance.loraAlphaBeforeCpt = state.loraAlpha;
-    provenance.loraVariantBeforeCpt = state.loraVariant;
-    Object.assign(patch, getCptTrainingPatch(state.targetModules));
+  if (prevMethod === "dpo" && nextMethod === "dpo") {
+    patch.trainingMethodProvenance = provenance;
+    return patch;
   }
-  if (prevMethod === "cpt" && nextMethod !== "cpt") {
-    Object.assign(patch, getRestoreFromCptPatch(provenance));
-    if (provenance.datasetFormatBeforeCpt !== null) {
-      patch.datasetFormat = provenance.datasetFormatBeforeCpt;
+
+  // CPT -> DPO must restore the pre-CPT format rather than raw.
+  let datasetFormat = state.datasetFormat;
+  let datasetManualMapping = state.datasetManualMapping;
+  let packing = state.packing;
+  let trainOnCompletions = state.trainOnCompletions;
+  let targetModules = state.targetModules;
+  let loraRank = state.loraRank;
+  let loraAlpha = state.loraAlpha;
+  let loraVariant = state.loraVariant;
+  if (prevMethod === "cpt") {
+    const restored = getRestoreFromCptPatch(provenance);
+    Object.assign(patch, restored);
+    targetModules = restored.targetModules ?? targetModules;
+    loraRank = restored.loraRank ?? loraRank;
+    loraAlpha = restored.loraAlpha ?? loraAlpha;
+    loraVariant = restored.loraVariant ?? loraVariant;
+    if (provenance.datasetFormatBeforeCpt != null) {
+      datasetFormat = provenance.datasetFormatBeforeCpt;
+      patch.datasetFormat = datasetFormat;
     }
     provenance.datasetFormatBeforeCpt = null;
     provenance.targetModulesBeforeCpt = null;
     provenance.loraRankBeforeCpt = null;
     provenance.loraAlphaBeforeCpt = null;
     provenance.loraVariantBeforeCpt = null;
+  }
+  if (prevMethod === "dpo") {
+    datasetFormat = provenance.datasetFormatBeforeDpo ?? datasetFormat;
+    datasetManualMapping =
+      provenance.datasetManualMappingBeforeDpo ?? datasetManualMapping;
+    packing = provenance.packingBeforeDpo ?? packing;
+    trainOnCompletions =
+      provenance.trainOnCompletionsBeforeDpo ?? trainOnCompletions;
+    patch.datasetFormat = datasetFormat;
+    patch.datasetManualMapping = datasetManualMapping;
+    patch.packing = packing;
+    patch.trainOnCompletions = trainOnCompletions;
+    provenance.datasetFormatBeforeDpo = null;
+    provenance.datasetManualMappingBeforeDpo = null;
+    provenance.packingBeforeDpo = null;
+    provenance.trainOnCompletionsBeforeDpo = null;
+  }
+
+  if (prevMethod !== "cpt" && nextMethod === "cpt") {
+    provenance.datasetFormatBeforeCpt = isRawTextDatasetFormat(datasetFormat)
+      ? null
+      : datasetFormat;
+    provenance.targetModulesBeforeCpt = [...targetModules];
+    provenance.loraRankBeforeCpt = loraRank;
+    provenance.loraAlphaBeforeCpt = loraAlpha;
+    provenance.loraVariantBeforeCpt = loraVariant;
+    Object.assign(patch, getCptTrainingPatch(targetModules));
+  }
+  if (prevMethod !== "dpo" && nextMethod === "dpo") {
+    provenance.datasetFormatBeforeDpo = datasetFormat;
+    provenance.datasetManualMappingBeforeDpo = { ...datasetManualMapping };
+    provenance.packingBeforeDpo = packing;
+    provenance.trainOnCompletionsBeforeDpo = trainOnCompletions;
+    patch.datasetFormat = "preference";
+    patch.datasetManualMapping = {};
+    patch.packing = false;
+    patch.trainOnCompletions = false;
   }
 
   const learningRate = resolveTrainingMethodLearningRate(

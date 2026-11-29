@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import type {
+  DpoMetricHistory,
+  DpoMetricStepHistory,
+  DpoMetricValues,
+} from "../lib/dpo-metrics";
+
 export type TrainingPhase =
   | "idle"
   | "downloading_model"
@@ -42,6 +48,14 @@ export interface TrainingStatusResponse {
     grad_norm_steps?: number[];
     eval_loss?: number[];
     eval_steps?: number[];
+    dpo_chosen_rewards?: number[];
+    dpo_chosen_rewards_steps?: number[];
+    dpo_rejected_rewards?: number[];
+    dpo_rejected_rewards_steps?: number[];
+    dpo_reward_margins?: number[];
+    dpo_reward_margins_steps?: number[];
+    dpo_reward_accuracies?: number[];
+    dpo_reward_accuracies_steps?: number[];
   } | null;
 }
 
@@ -52,6 +66,8 @@ export interface TrainingMetricsResponse {
   step_history: number[];
   grad_norm_history: number[];
   grad_norm_step_history: number[];
+  dpo_metric_history?: DpoMetricHistory | null;
+  dpo_metric_step_history?: DpoMetricStepHistory | null;
   current_loss: number | null;
   current_lr: number | null;
   current_step: number | null;
@@ -70,6 +86,7 @@ export interface TrainingProgressPayload {
   grad_norm: number | null;
   num_tokens: number | null;
   eval_loss: number | null;
+  dpo_metrics?: DpoMetricValues;
 }
 
 export interface TrainingSeriesPoint {
@@ -114,6 +131,10 @@ export interface TrainingRuntimeState {
   lrHistory: TrainingSeriesPoint[];
   gradNormHistory: TrainingSeriesPoint[];
   evalLossHistory: TrainingSeriesPoint[];
+  chosenRewardsHistory: TrainingSeriesPoint[];
+  rejectedRewardsHistory: TrainingSeriesPoint[];
+  rewardMarginsHistory: TrainingSeriesPoint[];
+  rewardAccuraciesHistory: TrainingSeriesPoint[];
   resetGeneration: number;
   stopRequested: boolean;
   selectedHistoryRunId: string | null;
@@ -183,4 +204,8 @@ export interface TrainingViewData {
   lrHistory: TrainingSeriesPoint[];
   gradNormHistory: TrainingSeriesPoint[];
   evalLossHistory: TrainingSeriesPoint[];
+  chosenRewardsHistory?: TrainingSeriesPoint[];
+  rejectedRewardsHistory?: TrainingSeriesPoint[];
+  rewardMarginsHistory?: TrainingSeriesPoint[];
+  rewardAccuraciesHistory?: TrainingSeriesPoint[];
 }

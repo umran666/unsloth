@@ -3,6 +3,7 @@
 
 import {
   DEFAULT_HYPERPARAMS,
+  LR_DEFAULT_DPO,
   LR_DEFAULT_FULL,
   LR_DEFAULT_LORA,
 } from "@/config/training";
@@ -31,6 +32,7 @@ import { requiresExplicitCachedDatasetSplit } from "../lib/dataset-split-policy"
 import { isMissingLocalDatasetCacheError } from "../lib/local-cache-errors";
 import { mapBackendModelConfigToTrainingPatch } from "../lib/model-defaults";
 import { trainingConfigPatchTouchesModelDefaults } from "../lib/model-defaults-edit-policy";
+import { derivePreferenceMapping } from "../lib/preference-mapping";
 import {
   inferTrainingModelTypeFromFlags,
   resolveTrainingModelType,
@@ -54,6 +56,7 @@ import {
   createUploadBrowseDatasetSelection,
   datasetSelectionStreamingPatch,
   datasetSourceInvariantPatch,
+  dpoTrainingInvariantPatch,
   emptyManualMapping,
   formatStreamingDisabledOptions,
   hasSeparateStreamingEvalSplit,
@@ -139,7 +142,20 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
             datasetStreaming:
               patch.datasetStreaming ?? state.datasetStreaming,
           });
-          const normalizedPatch = { ...patch, ...invariantPatch };
+          const methodPatch = {
+            trainingMethod: patch.trainingMethod ?? state.trainingMethod,
+            datasetFormat: patch.datasetFormat ?? state.datasetFormat,
+            datasetStreaming:
+              patch.datasetStreaming ?? state.datasetStreaming,
+            packing: patch.packing ?? state.packing,
+            trainOnCompletions:
+              patch.trainOnCompletions ?? state.trainOnCompletions,
+          };
+          const normalizedPatch = {
+            ...patch,
+            ...invariantPatch,
+            ...dpoTrainingInvariantPatch(methodPatch),
+          };
           if (trainingConfigPatchTouchesModelDefaults(normalizedPatch)) {
             _modelDefaultsEditGeneration += 1;
           }
@@ -303,7 +319,8 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               shouldApplyTrainingDefaults &&
               typeof modelSizeBytes === "number" &&
               modelSizeBytes > 0 &&
-              get().trainingMethod !== "cpt"
+              get().trainingMethod !== "cpt" &&
+              get().trainingMethod !== "dpo"
                 ? selectTrainingMethodForHardware(
                     modelSizeBytes,
                     patch.contextLength ?? get().contextLength,
@@ -330,9 +347,19 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               trainOnCompletions: cptDefaultsPatch.trainOnCompletions,
               targetModules: [...cptTargetModules],
             };
+            const dpoOverrides = {
+              ...dpoTrainingInvariantPatch({
+                ...get(),
+                trainingMethod: get().trainingMethod,
+              }),
+              ...(shouldApplyTrainingDefaults && get().trainingMethod === "dpo"
+                ? { learningRate: LR_DEFAULT_DPO }
+                : {}),
+            };
             const modelDefaultsBaseline = {
               ...modelDefaultsPatch,
               ...(get().trainingMethod === "cpt" ? cptBaselineOverride : {}),
+              ...(get().trainingMethod === "dpo" ? dpoOverrides : {}),
             };
             const advancedSettingsBaseline =
               get().advancedSettingsBaseline ?? modelDefaultsBaseline;
@@ -400,6 +427,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               ...patch,
               ...cptOverrides,
               ...cptTargetOverrides,
+              ...dpoOverrides,
               ...deferredCompletionDefault,
               ...(shouldApplyTrainingDefaults
                 ? {
@@ -454,7 +482,8 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
                   !method ||
                   methodWasEdited ||
                   !canApplyTrainingDefaults() ||
-                  get().trainingMethod === "cpt"
+                  get().trainingMethod === "cpt" ||
+                  get().trainingMethod === "dpo"
                 ) {
                   set({ isLoadingModelDefaults: false });
                   return;
@@ -560,7 +589,9 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           hfToken: getHfToken() || null,
           subset: state.datasetSubset,
           split,
-          isVlm: state.isVisionModel,
+          isVlm: state.trainingMethod === "dpo" ? false : state.isVisionModel,
+          trainingType: state.trainingMethod === "dpo" ? "DPO" : undefined,
+          objective: state.trainingMethod === "dpo" ? "preference" : undefined,
           preferLocalCache,
           localPath:
             isHfSelection && preferLocalCache ? state.datasetLocalPath : null,
@@ -580,6 +611,18 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               datasetCheckFailed: false,
               ...(streamingDisabled ? { datasetStreaming: false } : {}),
             };
+            if (
+              current.trainingMethod === "dpo" &&
+              Object.keys(current.datasetManualMapping).length === 0
+            ) {
+              const preferenceMapping = derivePreferenceMapping(
+                res.columns,
+                res.suggested_mapping,
+              );
+              if (Object.keys(preferenceMapping).length > 0) {
+                updates.datasetManualMapping = preferenceMapping;
+              }
+            }
             if (!_trainOnCompletionsManuallySet) {
               const { isVisionModel, isAudioModel } = current;
               if (isVisionModel && isImage) {
@@ -1029,6 +1072,17 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
               ? { trainOnCompletionsDefaultPendingFor: null }
               : {}),
           });
+          if (trainingMethod === "dpo") {
+            const next = get();
+            const datasetName =
+              next.datasetSource === "huggingface"
+                ? next.dataset
+                : next.uploadedFile;
+            if (datasetName && Object.keys(next.datasetManualMapping).length === 0) {
+              _datasetCheckController?.abort();
+              runDatasetCheck(datasetName, next.datasetSplit || "train");
+            }
+          }
         },
         selectHfDataset: selectHfDatasetInternal,
         selectLocalDataset: selectLocalDatasetInternal,
@@ -1039,6 +1093,14 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
         },
         setDatasetFormat: (datasetFormat) =>
           setUserEdit((state) => {
+            if (state.trainingMethod === "dpo") {
+              return {
+                datasetFormat: "preference",
+                packing: false,
+                trainOnCompletions: false,
+                trainOnCompletionsDefaultPendingFor: null,
+              };
+            }
             if (state.trainingMethod === "cpt") {
               if (isRawTextDatasetFormat(datasetFormat)) {
                 return {
@@ -1182,6 +1244,17 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
         },
         setDatasetStreaming: (datasetStreaming) => {
           const state = get();
+          if (state.trainingMethod === "dpo") {
+            if (datasetStreaming) {
+              toast.warning(
+                translate("studio.training.validation.dpoStreamingUnsupported"),
+              );
+            }
+            if (state.datasetStreaming) {
+              setUserEdit({ datasetStreaming: false });
+            }
+            return;
+          }
           if (datasetStreaming && state.datasetSource !== "huggingface") {
             if (state.datasetStreaming) {
               set({ datasetStreaming: false });
@@ -1295,6 +1368,8 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           })),
         setEmbeddingLearningRate: (embeddingLearningRate) =>
           setUserEdit({ embeddingLearningRate }),
+        setDpoBeta: (dpoBeta) => setUserEdit({ dpoBeta }),
+        setDpoLoadIn4Bit: (dpoLoadIn4Bit) => setUserEdit({ dpoLoadIn4Bit }),
         setOptimizerType: (optimizerType) => setUserEdit({ optimizerType }),
         setLrSchedulerType: (lrSchedulerType) =>
           setUserEdit({ lrSchedulerType }),
@@ -1342,8 +1417,18 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
           });
           notifyStreamingCompat(streamingPatch);
         },
-        setPacking: (packing) => setUserEdit({ packing }),
+        setPacking: (packing) =>
+          setUserEdit((state) => ({
+            packing: state.trainingMethod === "dpo" ? false : packing,
+          })),
         setTrainOnCompletions: (trainOnCompletions) => {
+          if (get().trainingMethod === "dpo") {
+            setUserEdit({
+              trainOnCompletions: false,
+              trainOnCompletionsDefaultPendingFor: null,
+            });
+            return;
+          }
           _trainOnCompletionsManuallySet = true;
           setUserEdit({
             trainOnCompletions,
@@ -1431,6 +1516,7 @@ export const useTrainingConfigStore = create<TrainingConfigStore>()(
         const patch = {
           ...streamingCompatiblePatch({ ...state, ...sourcePatch }),
           ...sourcePatch,
+          ...dpoTrainingInvariantPatch(state),
         };
         if (Object.keys(patch).length > 0) {
           // Sync localStorage hydration runs inside create(), before useTrainingConfigStore is assigned

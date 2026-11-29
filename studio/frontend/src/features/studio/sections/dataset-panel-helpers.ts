@@ -2,7 +2,7 @@
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
 import { hasSeparateStreamingEvalSplit } from "@/features/training";
-import type { DatasetSource } from "@/types/training";
+import type { DatasetSource, TrainingMethod } from "@/types/training";
 
 const POSITIVE_INTEGER_PATTERN = /^\d+$/;
 
@@ -16,6 +16,7 @@ export type DatasetStreamingBlocker =
   | "embeddingModel"
   | "imageDataset"
   | "audioDataset"
+  | "dpo"
   | "appleSilicon";
 
 export function getFileExtension(fileName: string): string {
@@ -50,6 +51,7 @@ export function getDatasetStreamingBlockers({
   isVisionModel,
   maxSteps,
   trainOnCompletions,
+  trainingMethod,
 }: {
   datasetEvalSplit: string | null;
   datasetSource: DatasetSource;
@@ -63,8 +65,12 @@ export function getDatasetStreamingBlockers({
   isVisionModel: boolean;
   maxSteps: number;
   trainOnCompletions: boolean;
+  trainingMethod: TrainingMethod;
 }): DatasetStreamingBlocker[] {
   const blockers: DatasetStreamingBlocker[] = [];
+  if (trainingMethod === "dpo") {
+    blockers.push("dpo");
+  }
   if (datasetSource !== "huggingface") {
     blockers.push("source");
   }

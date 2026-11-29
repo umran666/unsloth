@@ -30,6 +30,10 @@ import {
 } from "./dataset-cache-rejection";
 import { shouldUseVisionDatasetCheck } from "./fresh-dataset-check";
 import { isMissingLocalDatasetCacheError } from "./local-cache-errors";
+import {
+  derivePreferenceMapping,
+  isPreferenceMappingComplete,
+} from "./preference-mapping";
 import { isRawTextDatasetFormat } from "./training-methods";
 import { normalizeTrainingStartError } from "./training-start-errors";
 import { createTrainingStartInputIdentity } from "./training-start-inputs";
@@ -358,7 +362,9 @@ async function prepareSelectedDataset(
     return true;
   }
 
-  const isVlm = shouldUseVisionDatasetCheck(attempt.config);
+  const isVlm =
+    attempt.config.trainingMethod !== "dpo" &&
+    shouldUseVisionDatasetCheck(attempt.config);
   const check = await checkSelectedDataset(
     attempt,
     datasetName,
@@ -386,6 +392,24 @@ async function prepareSelectedDataset(
   }
   if (hasIncompatibleTrainingModalities(attempt.config)) {
     return attempt.cancel();
+  }
+  if (attempt.config.trainingMethod === "dpo") {
+    if (isImage || isAudio) {
+      return attempt.cancel(translate("studio.training.validation.dpoTextOnly"));
+    }
+    if (!isPreferenceMappingComplete(attempt.config.datasetManualMapping, check.columns)) {
+      const derived = derivePreferenceMapping(
+        check.columns,
+        check.suggested_mapping,
+        attempt.config.datasetManualMapping,
+      );
+      if (
+        isPreferenceMappingComplete(derived, check.columns) &&
+        !attempt.updateConfig({ datasetManualMapping: derived })
+      ) {
+        return false;
+      }
+    }
   }
   if (!needsManualMapping(attempt.config, check, isVlm, isAudio)) {
     return true;
@@ -585,6 +609,8 @@ async function checkSelectedDataset(
       subset: config.datasetSubset,
       split: config.datasetSplit,
       isVlm,
+      trainingType: config.trainingMethod === "dpo" ? "DPO" : undefined,
+      objective: config.trainingMethod === "dpo" ? "preference" : undefined,
       preferLocalCache,
       localPath: datasetLocalPath,
     });
@@ -641,6 +667,10 @@ async function checkSelectedDataset(
     subset: fallbackConfig.datasetSubset,
     split: fallbackConfig.datasetSplit,
     isVlm,
+    trainingType:
+      fallbackConfig.trainingMethod === "dpo" ? "DPO" : undefined,
+    objective:
+      fallbackConfig.trainingMethod === "dpo" ? "preference" : undefined,
     preferLocalCache: false,
     localPath: null,
   });
@@ -653,6 +683,9 @@ function needsManualMapping(
   isVlm: boolean,
   isAudio: boolean,
 ): boolean {
+  if (config.trainingMethod === "dpo") {
+    return !isPreferenceMappingComplete(config.datasetManualMapping, check.columns);
+  }
   return (
     !isRawTextDatasetFormat(config.datasetFormat) &&
     (check.requires_manual_mapping ||
@@ -667,6 +700,13 @@ function buildManualMappingHint(
   isVlm: boolean,
   isAudio: boolean,
 ): Record<string, string> {
+  if (config.trainingMethod === "dpo") {
+    return derivePreferenceMapping(
+      check.columns,
+      check.suggested_mapping,
+      config.datasetManualMapping,
+    );
+  }
   if (check.suggested_mapping) {
     return remapSuggestedColumns(config, check.suggested_mapping);
   }
@@ -760,6 +800,9 @@ function hasManualMapping(
   isVlm: boolean,
   isAudio: boolean,
 ): boolean {
+  if (config.trainingMethod === "dpo") {
+    return isPreferenceMappingComplete(config.datasetManualMapping);
+  }
   const roles = new Set(Object.values(config.datasetManualMapping));
   if (isAudio) {
     return roles.has("audio") && roles.has("text");

@@ -168,6 +168,7 @@ function SelectedDatasetCard({
       datasetSource: state.datasetSource,
       datasetSplit: state.datasetSplit,
       datasetSubset: state.datasetSubset,
+      trainingMethod: state.trainingMethod,
       selectHfDataset: state.selectHfDataset,
       selectLocalDataset: state.selectLocalDataset,
       uploadedFile: state.uploadedFile,
@@ -233,7 +234,9 @@ function SelectedDatasetCard({
           onClick={() => openPreview()}
         >
           <HugeiconsIcon icon={ViewIcon} className="size-3.5" />
-          {t("studio.dataset.viewDataset")}
+          {settings.trainingMethod === "dpo"
+            ? t("studio.dataset.preference.mapColumns")
+            : t("studio.dataset.viewDataset")}
         </Button>
         <Button
           variant="ghost"
